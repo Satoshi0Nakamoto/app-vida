@@ -1,0 +1,116 @@
+{
+  "name": "VIDA - Comando de Texto do Estoque (Zero Audio • Parser JS + Fallback Gemini)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "comando-texto-estoque",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "cmd-est-webhook",
+      "name": "Webhook POST /webhook/comando-texto-estoque",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 260],
+      "webhookId": "vida-cmd-texto-estoque"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json || {};\nconst texto = String(body.texto || '').replace(/[<>]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 600);\nconst nomesEstoque = Array.isArray(body.nomes_estoque_atual) ? body.nomes_estoque_atual.slice(0, 40) : [];\n\nconst mapaNum = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, dez: 10, doze: 12 };\nconst norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim();\n\nconst clausulas = texto\n  .split(/\\s*[;\\n]+\\s*|\\s*,\\s*(?=[a-zA-ZÀ-ÿ])|\\s+e\\s+(?=(?:comprei|repus|abri|usei|comi|tomei|acabou|terminou)\\b)/i)\n  .map((c) => c.trim())\n  .filter((c) => c.length >= 3);\n\nconst acoes = [];\nconst ambiguas = [];\n\nconst limparProd = (t) => t\n  .replace(/\\b(comprei|repus|abri|usei|comi|tomei|acabou|terminou|todo|toda|em\\s+uso|pacotes?|sacos?|bolachas?|biscoitos?|scoops?|de|do|da|o|a|mais|\\d+)\\b/gi, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim();\n\nfor (const orig of clausulas) {\n  const t = orig.replace(/\\b(um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|dez|doze)\\b/gi, (m) => mapaNum[m.toLowerCase()] || m);\n  const n = norm(t);\n  const num = Number((t.match(/\\b(\\d+)\\b/) || [])[1] || 1);\n  const prod = limparProd(t);\n\n  if (/\\b(acabou|terminou)\\b|\\bcomi\\s+todo\\b/.test(n) && prod) {\n    acoes.push({ tipo: 'ACABOU', produto_nome: prod, quantidade_unidades: 1, peso_volume_unitario: null, unidade_medida: 'un', gramas_consumidas_parcial: null, calorias_estimadas_kcal: 0, proteinas_estimadas_g: 0, trecho_original: orig });\n  } else if (/\\b(bolachas?|biscoitos?|scoops?|fatias?)\\b/.test(n) && /\\b(comi|tomei)\\b/.test(n) && prod) {\n    const g = n.includes('scoop') ? num * 30 : num * 8;\n    acoes.push({ tipo: 'PARCIAL', produto_nome: prod, quantidade_unidades: 0, peso_volume_unitario: null, unidade_medida: 'g', gramas_consumidas_parcial: g, calorias_estimadas_kcal: Math.round(g * 4.5), proteinas_estimadas_g: n.includes('scoop') ? Math.round(g * 0.78) : Math.round(g * 0.07), trecho_original: orig });\n  } else if ((/\\b(abri|em\\s+uso)\\b/.test(n) || /\\busei\\s+\\d*\\s*pacote/.test(n)) && prod) {\n    acoes.push({ tipo: 'EM_USO', produto_nome: prod, quantidade_unidades: num, peso_volume_unitario: null, unidade_medida: 'un', gramas_consumidas_parcial: null, calorias_estimadas_kcal: 0, proteinas_estimadas_g: 0, trecho_original: orig });\n  } else if (/\\b(comprei|repus|trouxe)\\b/.test(n) && prod) {\n    acoes.push({ tipo: 'COMPRAR', produto_nome: prod, quantidade_unidades: num, peso_volume_unitario: null, unidade_medida: 'un', gramas_consumidas_parcial: null, calorias_estimadas_kcal: 0, proteinas_estimadas_g: 0, trecho_original: orig });\n  } else {\n    ambiguas.push(orig);\n  }\n}\n\nreturn [{ json: { acoes_js: acoes, ambiguas, precisa_ia: ambiguas.length > 0, nomes_estoque: nomesEstoque } }];"
+      },
+      "id": "cmd-est-parser-js",
+      "name": "Parser JS Deterministico (Zero Tokens)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 260]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            {
+              "id": "amb-check",
+              "leftValue": "={{ $json.precisa_ia }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "cmd-est-if-ia",
+      "name": "Tem Frase Ambigua?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [680, 260]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": {{ JSON.stringify('Extraia acoes de estoque em JSON estrito {\"acoes\":[{\"tipo\":\"COMPRAR|EM_USO|PARCIAL|ACABOU\",\"produto_nome\":\"string\",\"quantidade_unidades\":1,\"gramas_consumidas_parcial\":null}]}. Estoque atual: [' + $json.nomes_estoque.join(', ') + ']. Frase: ' + $json.ambiguas.join(' e ')) }}\n    }]\n  }],\n  \"generationConfig\": { \"temperature\": 0.1, \"responseMimeType\": \"application/json\" }\n}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "cmd-est-gemini",
+      "name": "Gemini Flash Texto Curto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [930, 140],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "GEMINI_CREDENTIAL_ID",
+          "name": "Google Gemini API - VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Parser JS Deterministico (Zero Tokens)').first().json.acoes_js || [];\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nlet extras = [];\ntry { extras = JSON.parse(raw).acoes || []; } catch {}\nreturn [{ json: { sucesso: true, origem: 'hibrido_js_gemini', acoes: [...base, ...extras] } }];"
+      },
+      "id": "cmd-est-merge",
+      "name": "Unir Acoes JS + Gemini",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1170, 140]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.acoes ? $json : { sucesso: true, origem: 'parser_js_zero_tokens', acoes: $json.acoes_js } }}",
+        "options": {}
+      },
+      "id": "cmd-est-respond",
+      "name": "Responder JSON Acoes",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1400, 260]
+    }
+  ],
+  "connections": {
+    "Webhook POST /webhook/comando-texto-estoque": {
+      "main": [[{ "node": "Parser JS Deterministico (Zero Tokens)", "type": "main", "index": 0 }]]
+    },
+    "Parser JS Deterministico (Zero Tokens)": {
+      "main": [[{ "node": "Tem Frase Ambigua?", "type": "main", "index": 0 }]]
+    },
+    "Tem Frase Ambigua?": {
+      "main": [
+        [{ "node": "Gemini Flash Texto Curto", "type": "main", "index": 0 }],
+        [{ "node": "Responder JSON Acoes", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gemini Flash Texto Curto": {
+      "main": [[{ "node": "Unir Acoes JS + Gemini", "type": "main", "index": 0 }]]
+    },
+    "Unir Acoes JS + Gemini": {
+      "main": [[{ "node": "Responder JSON Acoes", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

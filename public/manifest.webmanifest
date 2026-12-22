@@ -1,0 +1,34 @@
+{
+  "name": "VIDA — Cozinha Inteligente & Desperdício Zero",
+  "short_name": "VIDA",
+  "description": "Controle sua despensa, gastos por ingrediente e crie receitas por voz evitando desperdício.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#10B981",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon-vida.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "share_target": {
+    "action": "/share-target-nota",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "arquivo",
+          "accept": ["application/pdf", ".pdf", "image/jpeg", "image/png", "image/webp", "image/*"]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "id": "VidaWf05ImportarNotaFiscal",
+  "name": "VIDA 5 - Automacao Notas Fiscais (PDF SEFAZ, QR, Foto e Telegram -> Estoque + Gastos)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "importar-nota",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "55555555-5555-4555-8555-000000000001",
+      "name": "Webhook Importar Nota PWA",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [-1100, 80],
+      "webhookId": "vida-importar-nota-01"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "telegram-nota-vida",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "55555555-5555-4555-8555-000000000002",
+      "name": "Webhook PDF ou Foto Telegram",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [-1100, 320],
+      "webhookId": "vida-telegram-nota-01"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body || raw;\nconst headers = raw.headers || {};\n\n// Suporta entrada via PWA (JWT Authorization) ou via Bot do Telegram (telegram_chat_id)\nconst telegramMsg = body.message || null;\nconst telegramChatId = telegramMsg?.chat?.id ? String(telegramMsg.chat.id) : null;\nconst telegramFileId = telegramMsg?.document?.file_id || (Array.isArray(telegramMsg?.photo) && telegramMsg.photo.length ? telegramMsg.photo[telegramMsg.photo.length - 1].file_id : null);\n\nconst authHeader = String(headers.authorization || headers.Authorization || '');\nconst jwt = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';\n\n// LGPD: Remove qualquer bloco Consumidor / CPF / Nome / Logradouro imediatamente\nlet textoNota = String(body.texto_nota || telegramMsg?.caption || telegramMsg?.text || '');\nconst matchChave = textoNota.match(/(?:\\d{4}\\s+){10}\\d{4}|\\b\\d{44}\\b/);\nconst chaveAcesso = matchChave ? matchChave[0].replace(/\\D/g, '') : (String(body.qr_url || '').replace(/\\s+/g, '').match(/\\d{44}/)?.[0] || null);\n\ntextoNota = textoNota\n  .replace(/\\n\\s*Consumidor\\s*\\r?\\n[\\s\\S]*$/i, '')\n  .replace(/\\bCPF\\s*:\\s*\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}[\\s\\S]*$/i, '')\n  .replace(/\\bLogradouro\\s*:[^\\n]+/gi, '');\n\nreturn [{\n  json: {\n    origem_importacao: telegramChatId ? 'telegram' : (body.pdf_base64 ? 'pdf_sefaz' : (body.imagem_base64 ? 'foto' : 'qrcode')),\n    jwt,\n    telegram_chat_id: telegramChatId,\n    telegram_file_id: telegramFileId,\n    chave_acesso: chaveAcesso,\n    texto_nota: textoNota,\n    pdf_base64: body.pdf_base64 || null,\n    imagem_base64: body.imagem_base64 || null,\n    qr_url: body.qr_url || null\n  }\n}];"
+      },
+      "id": "55555555-5555-4555-8555-000000000003",
+      "name": "1. Sanitizar Entrada LGPD e Extrair Chave 44d",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-820, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 2. Parser Determinístico SEFAZ-SC + Consolidação de Itens Repetidos + Consulta Anti-Duplicidade SQL\nconst entrada = $input.first().json;\nconst supaUrl = String($env.SUPABASE_URL || '').replace(/\\/$/, '');\nconst serviceKey = String($env.SUPABASE_SERVICE_ROLE_KEY || '');\n\nlet userId = null;\nif (entrada.jwt && supaUrl && serviceKey) {\n  const uResp = await fetch(`${supaUrl}/auth/v1/user`, {\n    headers: { apikey: serviceKey, Authorization: `Bearer ${entrada.jwt}` }\n  });\n  if (uResp.ok) {\n    const uJson = await uResp.json();\n    userId = uJson?.id || null;\n  }\n} else if (entrada.telegram_chat_id && supaUrl && serviceKey) {\n  const pResp = await fetch(`${supaUrl}/rest/v1/perfis_usuarios?telegram_chat_id=eq.${encodeURIComponent(entrada.telegram_chat_id)}&select=id`, {\n    headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }\n  });\n  if (pResp.ok) {\n    const rows = await pResp.json();\n    userId = rows?.[0]?.id || null;\n  }\n}\n\n// Trava Anti-Duplicidade SQL Zero-IA (user_id + chave_acesso de 44 dígitos)\nif (userId && entrada.chave_acesso && supaUrl && serviceKey) {\n  const dupResp = await fetch(\n    `${supaUrl}/rest/v1/notas_fiscais?user_id=eq.${userId}&chave_acesso=eq.${entrada.chave_acesso}&select=id,valor_pago,data_compra`,\n    { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } }\n  );\n  if (dupResp.ok) {\n    const existentes = await dupResp.json();\n    if (Array.isArray(existentes) && existentes.length > 0) {\n      return [{\n        json: {\n          sucesso: true,\n          duplicada: true,\n          mensagem: 'Esta Nota Fiscal já foi importada anteriormente — bloqueamos a duplicação para proteger seu estoque e seus gastos do mês!',\n          nota_existente: existentes[0]\n        }\n      }];\n    }\n  }\n}\n\nconst parseCents = (s) => Math.round(Number(String(s || '0').trim().replace(/\\.(?=\\d{3}(?:\\D|$))/g, '').replace(',', '.')) * 100) || 0;\nconst normalizado = String(entrada.texto_nota || '')\n  .replace(/\\(\\s*C[óo]digo\\s*:\\s*(\\d+)\\s*\\)/gi, '(Código: $1)')\n  .replace(/\\b[OQ]tde\\.?\\s*:/gi, 'Qtde.:')\n  .replace(/\\bV[lI1]\\.?\\s*Unit\\.?\\s*:/gi, 'Vl. Unit.:')\n  .replace(/\\bV[lI1]\\.?\\s*Total\\b/gi, 'Vl. Total');\n\nconst matchCnpj = normalizado.match(/CNPJ\\s*:\\s*(\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{4}-\\d{2})/i);\nconst cnpj = matchCnpj ? matchCnpj[1] : null;\n\nconst rx = /([^\\n]+?)\\s*\\(Código:\\s*(\\d+)\\)\\s*(?:([^\\n]*?)\\s*)?Qtde\\.:\\s*([\\d.,]+)\\s*UN:\\s*([A-Za-z0-9]+)\\s*Vl\\.\\s*Unit\\.:\\s*([\\d.,]+)\\s*Vl\\.\\s*Total\\s*:?\\s*([\\d.,]+)/gi;\nconst consolidado = new Map();\nlet somaBrutaCents = 0;\nlet linhasOriginais = 0;\nlet m;\nwhile ((m = rx.exec(normalizado)) !== null) {\n  linhasOriginais++;\n  const desc = [m[3] || '', m[1] || ''].join(' ').replace(/\\bVl\\.\\s*Total\\b/gi, '').replace(/\\s+/g, ' ').trim();\n  const cod = m[2].trim();\n  const qtd = Number(String(m[4]).replace(',', '.')) || 1;\n  const unitCents = parseCents(m[6]);\n  const totCents = parseCents(m[7]);\n  somaBrutaCents += totCents;\n  const prev = consolidado.get(cod);\n  if (prev) {\n    prev.quantidade = Number((prev.quantidade + qtd).toFixed(3));\n    prev.totalCents += totCents;\n    prev.ocorrencias += 1;\n  } else {\n    consolidado.set(cod, { codigo_loja: cod, descricao_original: desc, quantidade: qtd, unitCents, totalCents: totCents, ocorrencias: 1 });\n  }\n}\n\nlet descCents = 0;\nlet pagoCents = somaBrutaCents;\nconst nums = (normalizado.match(/\\b\\d{1,5},\\d{2}\\b/g) || []).map(parseCents);\nfor (let i = 0; i < nums.length - 2; i++) {\n  if (nums[i] === somaBrutaCents && nums[i] - nums[i + 1] === nums[i + 2]) {\n    descCents = nums[i + 1];\n    pagoCents = nums[i + 2];\n    break;\n  }\n}\n\n// 3. Consulta Memória Inteligente public.mapa_produtos_mercado antes de acionar Gemini Flash\nconst itensLista = Array.from(consolidado.values());\nlet mapaMemoria = new Map();\nif (cnpj && itensLista.length > 0 && supaUrl && serviceKey) {\n  const mResp = await fetch(\n    `${supaUrl}/rest/v1/mapa_produtos_mercado?estabelecimento_cnpj=eq.${encodeURIComponent(cnpj)}&select=*`,\n    { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } }\n  );\n  if (mResp.ok) {\n    const mRows = await mResp.json();\n    for (const r of mRows) {\n      if (r.codigo_loja) mapaMemoria.set(String(r.codigo_loja), r);\n    }\n  }\n}\n\nconst ineditos = itensLista.filter((it) => !mapaMemoria.has(it.codigo_loja));\n\n// 4. Chama Gemini Flash SOMENTE para lista enxuta em texto puro dos itens inéditos!\nif (ineditos.length > 0 && $env.GEMINI_API_KEY) {\n  const listaCurta = ineditos.map((i) => `${i.codigo_loja}|${i.descricao_original}`).join('\\n');\n  const gResp = await fetch(\n    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent($env.GEMINI_API_KEY)}`,\n    {\n      method: 'POST',\n      headers: { 'Content-Type': 'application/json' },\n      body: JSON.stringify({\n        contents: [{\n          parts: [{\n            text: `Padronize estes produtos de mercado em JSON [{\"codigo_loja\":\"string\",\"nome_limpo\":\"string\",\"ingrediente_base\":\"string\",\"marca\":\"string|null\",\"peso_volume_unitario\":200,\"unidade_medida\":\"g|kg|ml|l|un\",\"categoria\":\"Laticínios|Carnes|Grãos & Massas|Doces & Cafés|Hortifruti|Suplementos|Higiene & Limpeza|Outros\",\"eh_alimento\":true,\"validade_media_dias\":90}]:\\n${listaCurta}`\n          }]\n        }],\n        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }\n      })\n    }\n  );\n  if (gResp.ok) {\n    const gJson = await gResp.json();\n    const arr = JSON.parse(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '[]');\n    if (Array.isArray(arr) && arr.length > 0) {\n      for (const novo of arr) {\n        mapaMemoria.set(String(novo.codigo_loja), novo);\n      }\n      if (cnpj && supaUrl && serviceKey) {\n        await fetch(`${supaUrl}/rest/v1/mapa_produtos_mercado?on_conflict=estabelecimento_cnpj,codigo_loja`, {\n          method: 'POST',\n          headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },\n          body: JSON.stringify(arr.map((n) => ({ ...n, estabelecimento_cnpj: cnpj })))\n        });\n      }\n    }\n  }\n}\n\nlet alimCents = 0;\nlet naoAlimCents = 0;\nconst itensFinais = itensLista.map((it) => {\n  const mem = mapaMemoria.get(it.codigo_loja);\n  const ehHigiene = /\\b(PAPEL\\s+HIG|SAB\\s+|SABONETE|DETERGENTE|SHAMPOO|AMACIANTE)/i.test(it.descricao_original);\n  const ehAlim = mem ? Boolean(mem.eh_alimento) : !ehHigiene;\n  if (ehAlim) alimCents += it.totalCents;\n  else naoAlimCents += it.totalCents;\n  return {\n    codigo_loja: it.codigo_loja,\n    descricao_original: it.descricao_original,\n    nome_limpo: mem?.nome_limpo || it.descricao_original,\n    ingrediente_base: mem?.ingrediente_base || it.descricao_original.split(' ').slice(0, 2).join(' '),\n    marca: mem?.marca || null,\n    categoria: mem?.categoria || (ehAlim ? 'Mercearia & Molhos' : 'Higiene & Limpeza'),\n    eh_alimento: ehAlim,\n    quantidade: it.quantidade,\n    peso_volume_unitario: mem?.peso_volume_unitario || null,\n    unidade_medida: mem?.unidade_medida || 'un',\n    valor_unitario: Number((it.unitCents / 100).toFixed(2)),\n    valor_total: Number((it.totalCents / 100).toFixed(2)),\n    validade_estimada_dias: mem?.validade_media_dias || 90,\n    ocorrencias_consolidadas: it.ocorrencias\n  };\n});\n\nreturn [{\n  json: {\n    sucesso: true,\n    duplicada: false,\n    user_id: userId,\n    telegram_chat_id: entrada.telegram_chat_id,\n    nota: {\n      chave_acesso: entrada.chave_acesso,\n      estabelecimento_cnpj: cnpj,\n      qtd_linhas_originais: linhasOriginais,\n      qtd_itens_consolidados: itensFinais.length,\n      valor_bruto: Number((somaBrutaCents / 100).toFixed(2)),\n      valor_descontos: Number((descCents / 100).toFixed(2)),\n      valor_pago: Number((pagoCents / 100).toFixed(2)),\n      valor_alimentos: Number((alimCents / 100).toFixed(2)),\n      valor_nao_alimentos: Number((naoAlimCents / 100).toFixed(2)),\n      itens: itensFinais\n    }\n  }\n}];"
+      },
+      "id": "55555555-5555-4555-8555-000000000004",
+      "name": "2. Consolidar Itens + Memoria Supabase + Gemini So Ineditos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-500, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Se veio pelo Bot do Telegram, envia resumo financeiro imediato ao usuário\nconst res = $input.first().json;\nif (res.telegram_chat_id && $env.TELEGRAM_BOT_TOKEN && res.nota) {\n  const n = res.nota;\n  const msg = res.duplicada\n    ? `⚠️ <b>Nota já cadastrada!</b> Evitamos duplicar seu estoque e seus gastos.`\n    : `🧾 <b>Nota Fiscal Importada no App VIDA!</b>\\n\\n💰 <b>Valor Pago:</b> R$ ${n.valor_pago.toFixed(2)}\\n🥗 <b>Alimentos:</b> R$ ${n.valor_alimentos.toFixed(2)}\\n🧼 <b>Casa & Higiene:</b> R$ ${n.valor_nao_alimentos.toFixed(2)}\\n📦 <b>Produtos consolidados:</b> ${n.qtd_itens_consolidados} (CPF/endereço descartados pela LGPD)`;\n  await fetch(`https://api.telegram.org/bot${$env.TELEGRAM_BOT_TOKEN}/sendMessage`, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({ chat_id: res.telegram_chat_id, text: msg, parse_mode: 'HTML' })\n  });\n}\nreturn [$input.first()];"
+      },
+      "id": "55555555-5555-4555-8555-000000000005",
+      "name": "3. Notificar Resumo no Telegram (Se Origem Telegram)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-180, 180]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "55555555-5555-4555-8555-000000000006",
+      "name": "4. Responder JSON para App VIDA",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [120, 180]
+    }
+  ],
+  "connections": {
+    "Webhook Importar Nota PWA": {
+      "main": [
+        [
+          {
+            "node": "1. Sanitizar Entrada LGPD e Extrair Chave 44d",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook PDF ou Foto Telegram": {
+      "main": [
+        [
+          {
+            "node": "1. Sanitizar Entrada LGPD e Extrair Chave 44d",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Sanitizar Entrada LGPD e Extrair Chave 44d": {
+      "main": [
+        [
+          {
+            "node": "2. Consolidar Itens + Memoria Supabase + Gemini So Ineditos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Consolidar Itens + Memoria Supabase + Gemini So Ineditos": {
+      "main": [
+        [
+          {
+            "node": "3. Notificar Resumo no Telegram (Se Origem Telegram)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Notificar Resumo no Telegram (Se Origem Telegram)": {
+      "main": [
+        [
+          {
+            "node": "4. Responder JSON para App VIDA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

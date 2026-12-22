@@ -1,0 +1,43 @@
+name: Seguranca Anti-Vazamento e Build App VIDA
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  auditoria-e-build:
+    name: Varredura de Chaves & Build com GitHub Secrets
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: 1. Auditar repositório contra vazamento de chaves de API
+        run: node scripts/verificar-segredos.mjs
+
+      - name: 2. Instalar dependências
+        run: npm install
+
+      - name: 3. Compilar App VIDA injetando chaves do cofre GitHub Secrets
+        env:
+          # Estas chaves ficam na área secreta do GitHub:
+          # Repositório -> Settings -> Secrets and variables -> Actions
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_TURNSTILE_SITE_KEY: ${{ secrets.VITE_TURNSTILE_SITE_KEY }}
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_N8N_VOZ_WEBHOOK_URL: ${{ secrets.VITE_N8N_VOZ_WEBHOOK_URL }}
+          VITE_TELEGRAM_BOT_USERNAME: ${{ secrets.VITE_TELEGRAM_BOT_USERNAME }}
+        run: npm run build

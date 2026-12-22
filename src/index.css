@@ -1,0 +1,142 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --vida-bg: #F2F4F7;
+    --vida-apple-green: #34C759;
+    --vida-mint-glow: #D4F5DF;
+  }
+
+  html,
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background-color: #F2F4F7;
+    background-image:
+      radial-gradient(circle at 10% 6%, rgba(212, 245, 223, 0.85) 0%, transparent 48%),
+      radial-gradient(circle at 90% 14%, rgba(212, 245, 223, 0.65) 0%, transparent 44%),
+      radial-gradient(circle at 18% 72%, rgba(226, 232, 240, 0.75) 0%, transparent 50%),
+      radial-gradient(circle at 84% 86%, rgba(255, 255, 255, 0.92) 0%, transparent 52%);
+    background-attachment: fixed;
+    color: #0f172a;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* ============================================================================
+   APPLE LIQUID GLASS DESIGN SYSTEM (Translúcido, Profundidade & Reflexo Especular)
+   ============================================================================ */
+.apple-glass,
+.glass-card {
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 8px 32px rgba(15, 23, 42, 0.06);
+}
+
+.apple-glass-bar,
+.glass-dock,
+.glass-subtle {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 14px 36px -8px rgba(15, 23, 42, 0.11),
+    0 2px 10px rgba(52, 199, 89, 0.06);
+}
+
+.apple-glass-btn {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 4px 14px rgba(15, 23, 42, 0.05);
+  border-radius: 9999px;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.apple-glass-btn:hover {
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.apple-glass-btn:active {
+  transform: scale(0.97);
+}
+
+.apple-glass-btn-primary {
+  background: rgba(52, 199, 89, 0.85);
+  backdrop-filter: blur(16px) saturate(170%);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.48),
+    0 8px 22px -4px rgba(52, 199, 89, 0.32);
+  color: #ffffff;
+  border-radius: 9999px;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
+}
+
+.apple-glass-btn-primary:hover {
+  background: rgba(45, 182, 80, 0.93);
+}
+
+.apple-glass-btn-primary:active {
+  transform: scale(0.97);
+}
+
+/* Fallback acessível e performático quando backdrop-filter não for suportado */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .apple-glass,
+  .glass-card,
+  .apple-glass-bar,
+  .glass-dock,
+  .glass-subtle,
+  .apple-glass-btn {
+    background: rgba(255, 255, 255, 0.94);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .apple-glass,
+  .glass-card,
+  .apple-glass-bar,
+  .glass-dock,
+  .glass-subtle {
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes springPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  70% {
+    transform: scale(1.008) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-spring {
+  animation: springPop 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

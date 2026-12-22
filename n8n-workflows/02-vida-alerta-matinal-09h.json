@@ -1,0 +1,224 @@
+{
+  "id": "VidaWf02Alerta09h",
+  "name": "VIDA 2 - Alerta Matinal 09h00 (Telegram Anti-Desperdicio)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "22222222-2222-4222-8222-000000000001",
+      "name": "Agendamento Diario 09h00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [-640, 120]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "perfis_usuarios",
+        "returnAll": true
+      },
+      "id": "22222222-2222-4222-8222-000000000002",
+      "name": "Buscar Perfis Usuarios",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [-400, 120],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "estoque_itens",
+        "returnAll": true
+      },
+      "id": "22222222-2222-4222-8222-000000000003",
+      "name": "Buscar Itens Estoque",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "position": [-160, 120],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "vw_previsao_duracao_essenciais",
+        "returnAll": true
+      },
+      "id": "22222222-2222-4222-8222-000000000006",
+      "name": "Buscar Previsoes Duracao",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [-30, 120],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const escaparHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\nconst perfis = $('Buscar Perfis Usuarios').all().map(i => i.json).filter(p => p && p.id && p.telegram_chat_id && p.alertas_ativos !== false);\nconst itens = $('Buscar Itens Estoque').all().map(i => i.json).filter(e => e && e.id && e.status === 'disponivel' && e.data_validade);\nlet previsoes = [];\ntry {\n  previsoes = $('Buscar Previsoes Duracao').all().map(p => p.json).filter(p => p && p.estoque_item_id);\n} catch {}\n\nif (perfis.length === 0 || (itens.length === 0 && previsoes.length === 0)) {\n  return [];\n}\n\nconst hoje = new Date();\nhoje.setHours(0, 0, 0, 0);\n\nconst emojiLocal = (local) => {\n  const mapa = { geladeira: '🧊', freezer: '❄️', armario: '🗄️' };\n  return mapa[String(local || '').toLowerCase()] || '🍽️';\n};\n\nconst saida = [];\n\nfor (const perfil of perfis) {\n  const itensUsuario = itens\n    .filter(item => item.user_id === perfil.id)\n    .map(item => {\n      const validade = new Date(`${String(item.data_validade).slice(0, 10)}T00:00:00`);\n      const diasRestantes = Math.round((validade.getTime() - hoje.getTime()) / 86400000);\n      return { ...item, dias_restantes: diasRestantes };\n    })\n    .filter(item => item.dias_restantes >= 0 && item.dias_restantes <= 3)\n    .sort((a, b) => a.dias_restantes - b.dias_restantes);\n\n  const acabandoEm2Dias = previsoes.filter(p => {\n    if (p.user_id !== perfil.id || p.status !== 'disponivel' || Number(p.quantidade || 0) <= 0) return false;\n    const dr = Number(p.dias_restantes_estimados);\n    return Number.isFinite(dr) && dr >= 0 && dr <= 2;\n  });\n\n  if (itensUsuario.length === 0 && acabandoEm2Dias.length === 0) continue;\n\n  const venceHojeAmanha = itensUsuario.filter(i => i.dias_restantes <= 1);\n  const venceAte3Dias = itensUsuario.filter(i => i.dias_restantes > 1);\n\n  const linhas = [\n    `🌱 <b>Bom dia, ${escaparHtml(perfil.nome || 'Chef')}!</b>`,\n    'Aqui está o resumo matinal das 09h00 da sua cozinha:',\n    ''\n  ];\n\n  if (venceHojeAmanha.length > 0) {\n    linhas.push('🔴 <b>Urgente (Hoje / Amanhã):</b>');\n    for (const i of venceHojeAmanha) {\n      const tag = i.dias_restantes === 0 ? 'Vence HOJE' : 'Vence AMANHÃ';\n      linhas.push(`• <b>${escaparHtml(i.nome_exibicao)}</b> (${Number(i.quantidade || 1)} ${escaparHtml(i.unidade_medida || 'un')} ${emojiLocal(i.local_armazenamento)}) — <i>${tag}</i>`);\n    }\n    linhas.push('');\n  }\n\n  if (venceAte3Dias.length > 0) {\n    linhas.push('🟡 <b>Próximos 3 dias:</b>');\n    for (const i of venceAte3Dias) {\n      linhas.push(`• <b>${escaparHtml(i.nome_exibicao)}</b> (${Number(i.quantidade || 1)} ${escaparHtml(i.unidade_medida || 'un')} ${emojiLocal(i.local_armazenamento)}) — <i>em ${i.dias_restantes} dias</i>`);\n    }\n    linhas.push('');\n  }\n\n  if (acabandoEm2Dias.length > 0) {\n    linhas.push('⏳ <b>Essenciais previstos para acabar em até 2 dias:</b>');\n    for (const p of acabandoEm2Dias) {\n      const qdo = Number(p.dias_restantes_estimados) <= 0 ? 'hoje' : Number(p.dias_restantes_estimados) === 1 ? 'amanhã' : 'em ~2 dias';\n      linhas.push(`• <b>${escaparHtml(p.nome_exibicao)}</b> — costuma durar ~${Number(p.media_dias_por_unidade || 7)} dias (previsto acabar ${qdo})`);\n    }\n    linhas.push('');\n  }\n\n  const principal = itensUsuario[0] || { id: acabandoEm2Dias[0]?.estoque_item_id, nome_exibicao: acabandoEm2Dias[0]?.nome_exibicao || 'Despensa' };\n  linhas.push(`👇 <b>Ação rápida em 1 clique para ${escaparHtml(principal.nome_exibicao)}:</b>`);\n\n  saida.push({\n    json: {\n      user_id: perfil.id,\n      telegram_chat_id: String(perfil.telegram_chat_id),\n      item_critico_id: principal.id,\n      item_critico_nome: escaparHtml(principal.nome_exibicao),\n      app_receitas_url: `http://localhost:3000/receitas?ingrediente=${encodeURIComponent(principal.nome_exibicao)}`,\n      mensagem_html: linhas.join('\\n')\n    }\n  });\n}\n\nreturn saida;"
+      },
+      "id": "22222222-2222-4222-8222-000000000004",
+      "name": "Agrupar Vencimentos Criticos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [100, 120]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.telegram_chat_id }}",
+        "text": "={{ $json.mensagem_html }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ Já consumi",
+                    "additionalFields": {
+                      "callback_data": "=consumir:{{ $json.item_critico_id }}"
+                    }
+                  },
+                  {
+                    "text": "❄️ Congelei (+30d)",
+                    "additionalFields": {
+                      "callback_data": "=congelar:{{ $json.item_critico_id }}"
+                    }
+                  },
+                  {
+                    "text": "🗑️ Descartei",
+                    "additionalFields": {
+                      "callback_data": "=descartar:{{ $json.item_critico_id }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🍳 Ver Receita com esses itens",
+                    "additionalFields": {
+                      "url": "={{ $json.app_receitas_url }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "22222222-2222-4222-8222-000000000005",
+      "name": "Enviar Resumo Matinal Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [360, 120],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Agendamento Diario 09h00": {
+      "main": [
+        [
+          {
+            "node": "Buscar Perfis Usuarios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Perfis Usuarios": {
+      "main": [
+        [
+          {
+            "node": "Buscar Itens Estoque",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Itens Estoque": {
+      "main": [
+        [
+          {
+            "node": "Buscar Previsoes Duracao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Previsoes Duracao": {
+      "main": [
+        [
+          {
+            "node": "Agrupar Vencimentos Criticos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agrupar Vencimentos Criticos": {
+      "main": [
+        [
+          {
+            "node": "Enviar Resumo Matinal Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  }
+}

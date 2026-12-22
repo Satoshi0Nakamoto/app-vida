@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="vidaGrad" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="128" fill="url(#vidaGrad)"/>
+  <path d="M366 146C272 146 182 204 156 308C152 324 148 348 148 366C198 366 286 350 334 282C368 234 374 182 366 146Z" fill="white" fill-opacity="0.94"/>
+  <path d="M150 364C196 296 254 244 330 206" stroke="#059669" stroke-width="22" stroke-linecap="round"/>
+</svg>

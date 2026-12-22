@@ -1,0 +1,7 @@
+#!/bin/sh
+echo "🛡️ Verificando se há alguma chave de API antes do commit..."
+node scripts/verificar-segredos.mjs
+if [ $? -ne 0 ]; then
+  echo "🚨 Commit abortado para impedir vazamento de chave no GitHub!"
+  exit 1
+fi

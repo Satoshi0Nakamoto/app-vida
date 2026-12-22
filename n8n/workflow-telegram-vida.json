@@ -1,0 +1,509 @@
+{
+  "name": "VIDA - Bot Telegram Completo Unificado (Zero Audio, Ditado Teclado, Notas, Botoes 1-Toque & Alerta 09h)",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message", "callback_query"],
+        "additionalFields": {}
+      },
+      "id": "tg-trigger-main",
+      "name": "Telegram Trigger (Mensagens & Botoes)",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [-980, 120],
+      "webhookId": "vida-telegram-unified-trigger",
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const u = $input.first().json || {};\nconst cq = u.callback_query;\nconst msg = u.message;\n\nif (cq) {\n  const chatId = String(cq.message?.chat?.id || cq.from?.id || '');\n  const [acao, alvoId] = String(cq.data || '').split(':');\n  return [{\n    json: {\n      rota: acao === 'menu' ? 'atalho_sql' : 'callback_sql',\n      chat_id: chatId,\n      callback_query_id: cq.id,\n      message_id: cq.message?.message_id,\n      acao,\n      alvo_id: alvoId || '',\n      comando_atalho: acao === 'menu' ? '/' + alvoId : ''\n    }\n  }];\n}\n\nif (!msg || msg.from?.is_bot) return [];\nconst chatId = String(msg.chat?.id || '');\nconst texto = String(msg.text || '').trim();\nconst nome = String(msg.from?.first_name || 'Chef');\nconst username = String(msg.from?.username || '');\n\nif (texto.startsWith('/start')) {\n  const param = (texto.split(/\\s+/)[1] || '').trim();\n  return [{\n    json: {\n      rota: 'vinculo_start',\n      chat_id: chatId,\n      primeiro_nome: nome,\n      telegram_username: username,\n      param_vinculo: param\n    }\n  }];\n}\n\nif (msg.voice || msg.audio) {\n  return [{ json: { rota: 'bloqueio_audio', chat_id: chatId, primeiro_nome: nome } }];\n}\n\nif (['/estoque', '/falta', '/gastos', '/hoje'].includes(texto.toLowerCase())) {\n  return [{ json: { rota: 'atalho_sql', chat_id: chatId, comando_atalho: texto.toLowerCase() } }];\n}\n\nif (msg.document || (Array.isArray(msg.photo) && msg.photo.length > 0)) {\n  const fileId = msg.document?.file_id || msg.photo[msg.photo.length - 1]?.file_id || '';\n  const ehPdf = Boolean(msg.document && String(msg.document.mime_type || '').includes('pdf'));\n  return [{ json: { rota: 'nota_fiscal', chat_id: chatId, file_id: fileId, eh_pdf: ehPdf } }];\n}\n\nreturn [{ json: { rota: 'texto_ditado', chat_id: chatId, texto } }];"
+      },
+      "id": "tg-classificador",
+      "name": "Classificar Entrada Telegram",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-730, 120]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            {
+              "id": "is-start",
+              "leftValue": "={{ $json.rota }}",
+              "rightValue": "vinculo_start",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "tg-if-start",
+      "name": "Eh /start?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [-500, 120]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "perfis_usuarios",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "={{ /^[0-9a-f]{8}-/i.test($json.param_vinculo) ? 'id' : 'telegram_link_token' }}",
+              "condition": "eq",
+              "keyValue": "={{ $json.param_vinculo }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldId": "telegram_chat_id", "fieldValue": "={{ $json.chat_id }}" },
+            { "fieldId": "telegram_username", "fieldValue": "={{ $json.telegram_username }}" },
+            { "fieldId": "alertas_ativos", "fieldValue": true }
+          ]
+        }
+      },
+      "id": "tg-salvar-vinculo",
+      "name": "Salvar telegram_chat_id no Supabase",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [-240, -80],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Classificar Entrada Telegram').item.json.chat_id }}",
+        "text": "=🌱 <b>Olá, {{ $('Classificar Entrada Telegram').item.json.primeiro_nome }}! Conta conectada ao App VIDA!</b>\n\n⌨️🎙️ <b>Como falar sem gravar áudio:</b> toque no <b>microfone do teclado do celular</b> (Gboard ou iPhone) e dite frases como:\n• <i>\"Comprei 2 arroz e abri 1 feijão\"</i>\n• <i>\"Acabou a manteiga\"</i>\n\n🧾 <b>Notas Fiscais:</b> encaminhe aqui o <b>PDF da SEFAZ</b> ou a foto do cupom!",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  { "text": "📦 Minha Despensa", "additionalFields": { "callback_data": "menu:estoque" } },
+                  { "text": "🛒 Em Falta", "additionalFields": { "callback_data": "menu:falta" } }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  { "text": "📊 Gastos do Mês", "additionalFields": { "callback_data": "menu:gastos" } },
+                  { "text": "💪 Macros de Hoje", "additionalFields": { "callback_data": "menu:hoje" } }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": { "parse_mode": "HTML", "appendAttribution": false }
+      },
+      "id": "tg-boas-vindas",
+      "name": "Boas-Vindas + Teclado 1-Toque",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [20, -80],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "perfis_usuarios",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "telegram_chat_id",
+              "keyValue": "={{ $('Classificar Entrada Telegram').item.json.chat_id }}"
+            }
+          ]
+        }
+      },
+      "id": "tg-buscar-usuario",
+      "name": "Validar Usuario por telegram_chat_id (SQL)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [-240, 200],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            {
+              "id": "user-linked",
+              "leftValue": "={{ Boolean($json.id) }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "tg-if-vinculado",
+      "name": "Conta Conectada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [0, 200]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Classificar Entrada Telegram').item.json.chat_id }}",
+        "text": "=🔗 Conecte sua conta em 1 toque na aba <b>Perfil</b> do App VIDA:\n{{ $env.PUBLIC_APP_URL || 'https://appvida.vercel.app' }}",
+        "additionalFields": { "parse_mode": "HTML", "appendAttribution": false }
+      },
+      "id": "tg-pedir-vinculo",
+      "name": "Enviar Link PWA para Conectar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [240, 380],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+                "conditions": [{ "leftValue": "={{ $('Classificar Entrada Telegram').item.json.rota }}", "rightValue": "bloqueio_audio", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Rota 1 - Audio"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+                "conditions": [{ "leftValue": "={{ $('Classificar Entrada Telegram').item.json.rota }}", "rightValue": "callback_sql", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Rota 2 - Botoes"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+                "conditions": [{ "leftValue": "={{ $('Classificar Entrada Telegram').item.json.rota }}", "rightValue": "atalho_sql", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Rota 3 - Atalhos"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+                "conditions": [{ "leftValue": "={{ $('Classificar Entrada Telegram').item.json.rota }}", "rightValue": "texto_ditado", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Rota 4 - Texto"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+                "conditions": [{ "leftValue": "={{ $('Classificar Entrada Telegram').item.json.rota }}", "rightValue": "nota_fiscal", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Rota 5 - Nota"
+            }
+          ]
+        }
+      },
+      "id": "tg-switch-rotas",
+      "name": "Switch por Tipo de Mensagem",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [260, 140]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Classificar Entrada Telegram').item.json.chat_id }}",
+        "text": "⌨️🎙️ <b>Use o Ditado por Voz do Teclado!</b>\n\nNão baixamos arquivos de áudio para responder na hora com zero falhas. Toque no <b>ícone de microfone do seu próprio teclado</b> (canto superior direito no Gboard Android ou inferior direito no iPhone) e fale naturalmente!",
+        "additionalFields": { "parse_mode": "HTML", "appendAttribution": false }
+      },
+      "id": "tg-msg-educativa-audio",
+      "name": "Rota 1 - Bloqueio Educativo de Audio (Zero IA)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [580, -80],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PUBLIC_APP_URL || 'http://127.0.0.1:3000').replace(/\\/+$/, '') + '/api/telegram/webhook' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Telegram Trigger (Mensagens & Botoes)').item.json }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "tg-executar-sql-callbacks",
+      "name": "Rota 2 e 3 - Executar SQL Botoes & Atalhos (Zero IA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [580, 80]
+    },
+    {
+      "parameters": {
+        "jsCode": "const texto = String($('Classificar Entrada Telegram').first().json.texto || '');\nconst perfil = $('Validar Usuario por telegram_chat_id (SQL)').first().json;\nconst ehReceita = /^(receita\\s*:|criar\\s+receita|crie\\s+uma?\\s+receita)/i.test(texto);\nconst agoraMs = Date.now();\nconst pagoAtivo = perfil.plano === 'pro' && perfil.assinatura_status === 'ativo';\nconst trialAtivo = Boolean(perfil.trial_ends_at) && new Date(perfil.trial_ends_at).getTime() > agoraMs && !['cancelado', 'inadimplente'].includes(perfil.assinatura_status);\nconst bloqueadoExpirado = !pagoAtivo && !trialAtivo;\nreturn [{ json: { texto, user_id: perfil.id, chat_id: perfil.telegram_chat_id, eh_receita: ehReceita, bloqueado_free: bloqueadoExpirado } }];"
+      },
+      "id": "tg-checar-cota-texto",
+      "name": "Rota 4 - Checar Parser JS & Trava Free < 3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [580, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [{ "leftValue": "={{ $json.bloqueado_free }}", "rightValue": true, "operator": { "type": "boolean", "operation": "equals" } }],
+          "combinator": "and"
+        }
+      },
+      "id": "tg-if-paywall-receita",
+      "name": "Atingiu Limite Free Receitas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [820, 220]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "=🔒 Seu mês gratuito (30 dias) no <b>VIDA Pro</b> terminou. Assine para continuar usando sua despensa e alertas no Telegram:\n{{ $env.PUBLIC_APP_URL || 'https://appvida.vercel.app' }}/assinatura",
+        "additionalFields": { "parse_mode": "HTML", "appendAttribution": false }
+      },
+      "id": "tg-msg-upgrade-pro",
+      "name": "Enviar Botao Upgrade Pro (Zero Tokens)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1080, 140],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PUBLIC_APP_URL || 'http://127.0.0.1:3000').replace(/\\/+$/, '') + '/api/telegram/webhook' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Telegram Trigger (Mensagens & Botoes)').item.json }}",
+        "options": { "timeout": 20000 }
+      },
+      "id": "tg-processar-texto-ou-nota",
+      "name": "Rota 4 e 5 - Processar Comando Texto / PDF SEFAZ",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1080, 320]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "tg-cron-09h",
+      "name": "Schedule Trigger Diario 09h00 (America/Sao_Paulo)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-980, 560]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "perfis_usuarios",
+        "returnAll": true
+      },
+      "id": "tg-09h-usuarios",
+      "name": "Buscar Usuarios com Telegram Ativo",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [-720, 560],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "estoque_itens",
+        "returnAll": true
+      },
+      "id": "tg-09h-estoque",
+      "name": "Buscar Validades & Em Falta (SQL Unico)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [-460, 560],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "vw_previsao_duracao_essenciais",
+        "returnAll": true
+      },
+      "id": "tg-09h-previsoes",
+      "name": "Buscar Previsoes Duracao Essenciais",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [-320, 560],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase VIDA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const usuarios = $('Buscar Usuarios com Telegram Ativo').all().map((u) => u.json).filter((u) => u.telegram_chat_id && u.alertas_ativos);\nconst itens = $('Buscar Validades & Em Falta (SQL Unico)').all().map((i) => i.json);\nlet previsoes = [];\ntry {\n  previsoes = $('Buscar Previsoes Duracao Essenciais').all().map((p) => p.json).filter((p) => p && p.estoque_item_id);\n} catch {}\nconst hoje = new Date();\nhoje.setHours(0, 0, 0, 0);\n\nconst mensagens = [];\n\nfor (const u of usuarios) {\n  const meus = itens.filter((i) => i.user_id === u.id);\n  const vencendo = meus.filter((i) => {\n    if (i.status !== 'disponivel' || Number(i.quantidade || 0) <= 0) return false;\n    const d = Math.round((new Date(i.data_validade + 'T00:00:00').getTime() - hoje.getTime()) / 86400000);\n    return d >= 0 && d <= 2;\n  });\n  const emFalta = meus.filter((i) => i.monitorar_falta && (i.status !== 'disponivel' || Number(i.quantidade || 0) <= 0));\n  const acabandoEm2Dias = previsoes.filter((p) => {\n    if (p.user_id !== u.id || p.status !== 'disponivel' || Number(p.quantidade || 0) <= 0) return false;\n    const dr = Number(p.dias_restantes_estimados);\n    return Number.isFinite(dr) && dr >= 0 && dr <= 2;\n  });\n\n  if (vencendo.length === 0 && emFalta.length === 0 && acabandoEm2Dias.length === 0) continue;\n\n  let txt = `☀️ <b>Bom dia, ${(u.nome || 'Chef').split(' ')[0]}! Resumo das 09h00:</b>\\n`;\n  const botoes = [];\n\n  if (vencendo.length > 0) {\n    txt += '\\n⏰ <b>Vencendo em até 2 dias:</b>\\n';\n    for (const v of vencendo.slice(0, 5)) {\n      txt += `• <b>${v.nome_exibicao}</b> (${v.quantidade} ${v.unidade_medida} • ${v.data_validade})\\n`;\n      botoes.push([\n        { text: `✅ Já consumi ${v.nome_exibicao}`, callback_data: `acabar:${v.id}` },\n        { text: `❄️ Congelei +30d`, callback_data: `congelar:${v.id}` }\n      ]);\n    }\n  }\n\n  if (acabandoEm2Dias.length > 0) {\n    txt += '\\n⏳ <b>Essenciais previstos para acabar em até 2 dias:</b>\\n';\n    for (const p of acabandoEm2Dias.slice(0, 5)) {\n      const quando = Number(p.dias_restantes_estimados) <= 0 ? 'hoje' : Number(p.dias_restantes_estimados) === 1 ? 'amanhã' : 'em ~2 dias';\n      txt += `• <b>${p.nome_exibicao}</b> — costuma durar ~${p.media_dias_por_unidade}d (previsto acabar ${quando})\\n`;\n    }\n  }\n\n  if (emFalta.length > 0) {\n    txt += '\\n📌 <b>Essenciais Em Falta:</b>\\n';\n    for (const f of emFalta.slice(0, 5)) {\n      txt += `• ${f.nome_exibicao}\\n`;\n      botoes.push([{ text: `🛒 Já comprei ${f.nome_exibicao}`, callback_data: `repor:${f.id}` }]);\n    }\n  }\n\n  mensagens.push({ json: { chat_id: u.telegram_chat_id, texto: txt, inline_keyboard: botoes.slice(0, 8) } });\n}\n\nreturn mensagens;"
+      },
+      "id": "tg-09h-montar-mensagem",
+      "name": "Montar Mensagem Matinal Unica por Usuario",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-180, 560]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"chat_id\": {{ JSON.stringify($json.chat_id) }},\n  \"parse_mode\": \"HTML\",\n  \"text\": {{ JSON.stringify($json.texto) }},\n  \"reply_markup\": { \"inline_keyboard\": {{ JSON.stringify($json.inline_keyboard) }} }\n}",
+        "options": {}
+      },
+      "id": "tg-09h-enviar",
+      "name": "Disparar Alerta Matinal 09h00",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [120, 560]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger (Mensagens & Botoes)": {
+      "main": [[{ "node": "Classificar Entrada Telegram", "type": "main", "index": 0 }]]
+    },
+    "Classificar Entrada Telegram": {
+      "main": [[{ "node": "Eh /start?", "type": "main", "index": 0 }]]
+    },
+    "Eh /start?": {
+      "main": [
+        [{ "node": "Salvar telegram_chat_id no Supabase", "type": "main", "index": 0 }],
+        [{ "node": "Validar Usuario por telegram_chat_id (SQL)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Salvar telegram_chat_id no Supabase": {
+      "main": [[{ "node": "Boas-Vindas + Teclado 1-Toque", "type": "main", "index": 0 }]]
+    },
+    "Validar Usuario por telegram_chat_id (SQL)": {
+      "main": [[{ "node": "Conta Conectada?", "type": "main", "index": 0 }]]
+    },
+    "Conta Conectada?": {
+      "main": [
+        [{ "node": "Switch por Tipo de Mensagem", "type": "main", "index": 0 }],
+        [{ "node": "Enviar Link PWA para Conectar", "type": "main", "index": 0 }]
+      ]
+    },
+    "Switch por Tipo de Mensagem": {
+      "main": [
+        [{ "node": "Rota 1 - Bloqueio Educativo de Audio (Zero IA)", "type": "main", "index": 0 }],
+        [{ "node": "Rota 2 e 3 - Executar SQL Botoes & Atalhos (Zero IA)", "type": "main", "index": 0 }],
+        [{ "node": "Rota 2 e 3 - Executar SQL Botoes & Atalhos (Zero IA)", "type": "main", "index": 0 }],
+        [{ "node": "Rota 4 - Checar Parser JS & Trava Free < 3", "type": "main", "index": 0 }],
+        [{ "node": "Rota 4 e 5 - Processar Comando Texto / PDF SEFAZ", "type": "main", "index": 0 }]
+      ]
+    },
+    "Rota 4 - Checar Parser JS & Trava Free < 3": {
+      "main": [[{ "node": "Atingiu Limite Free Receitas?", "type": "main", "index": 0 }]]
+    },
+    "Atingiu Limite Free Receitas?": {
+      "main": [
+        [{ "node": "Enviar Botao Upgrade Pro (Zero Tokens)", "type": "main", "index": 0 }],
+        [{ "node": "Rota 4 e 5 - Processar Comando Texto / PDF SEFAZ", "type": "main", "index": 0 }]
+      ]
+    },
+    "Schedule Trigger Diario 09h00 (America/Sao_Paulo)": {
+      "main": [[{ "node": "Buscar Usuarios com Telegram Ativo", "type": "main", "index": 0 }]]
+    },
+    "Buscar Usuarios com Telegram Ativo": {
+      "main": [[{ "node": "Buscar Validades & Em Falta (SQL Unico)", "type": "main", "index": 0 }]]
+    },
+    "Buscar Validades & Em Falta (SQL Unico)": {
+      "main": [[{ "node": "Buscar Previsoes Duracao Essenciais", "type": "main", "index": 0 }]]
+    },
+    "Buscar Previsoes Duracao Essenciais": {
+      "main": [[{ "node": "Montar Mensagem Matinal Unica por Usuario", "type": "main", "index": 0 }]]
+    },
+    "Montar Mensagem Matinal Unica por Usuario": {
+      "main": [[{ "node": "Disparar Alerta Matinal 09h00", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  }
+}

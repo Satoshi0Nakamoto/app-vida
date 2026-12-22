@@ -1,0 +1,455 @@
+{
+  "id": "VidaWf03TelegramBot",
+  "name": "VIDA 3 - Bot Telegram Interativo (Vinculo 1-Clique e Botoes)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "telegram-vida-local",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "33333333-3333-4333-8333-000000000001",
+      "name": "Receptor Telegram VIDA",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [-800, 140],
+      "webhookId": "vida-telegram-local-01"
+    },
+    {
+      "parameters": {
+        "jsCode": "const escaparHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\nconst raw = $input.first().json || {};\nconst headers = raw.headers || {};\n\n// Se TELEGRAM_WEBHOOK_SECRET estiver configurado no n8n, exige assinatura oficial do Telegram\nif ($env.TELEGRAM_WEBHOOK_SECRET) {\n  const recebido = String(headers['x-telegram-bot-api-secret-token'] || '');\n  if (recebido !== String($env.TELEGRAM_WEBHOOK_SECRET)) {\n    return [];\n  }\n}\n\nconst update = raw.body && (raw.body.message || raw.body.callback_query || raw.body.update_id) ? raw.body : raw;\n\nif (update.message?.from?.is_bot || update.callback_query?.from?.is_bot) {\n  return [];\n}\n\nif (update.callback_query) {\n  const cq = update.callback_query;\n  const chatId = String(cq.message?.chat?.id || cq.from?.id || '');\n  const dados = String(cq.data || '');\n  const [acao, itemId] = dados.split(':');\n  const uuidItemOk = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(itemId || '');\n\n  const futuroFreezer = new Date();\n  futuroFreezer.setDate(futuroFreezer.getDate() + 30);\n  const validadeMais30 = futuroFreezer.toISOString().slice(0, 10);\n\n  let novoStatus = 'disponivel';\n  let textoConfirmacao = '✅ Estoque atualizado no App VIDA!';\n\n  if (acao === 'consumir') {\n    novoStatus = 'consumido';\n    textoConfirmacao = '✅ Ótimo! Marcamos este item como <b>consumido</b> no seu estoque VIDA (zero desperdício! 🌱).';\n  } else if (acao === 'congelar') {\n    novoStatus = 'disponivel';\n    textoConfirmacao = `❄️ Pronto! Movemos o item para o <b>Freezer</b> e estendemos a validade para <b>${validadeMais30}</b> (+30 dias).`;\n  } else if (acao === 'descartar') {\n    novoStatus = 'descartado';\n    textoConfirmacao = '🗑️ Item marcado como <b>descartado</b> no seu estoque VIDA.';\n  }\n\n  return [{\n    json: {\n      tipo_evento: uuidItemOk ? 'acao_estoque' : 'ajuda',\n      callback_query_id: cq.id,\n      chat_id: chatId,\n      acao,\n      item_id: uuidItemOk ? itemId : '',\n      novo_status: novoStatus,\n      nova_validade: validadeMais30,\n      texto_confirmacao: textoConfirmacao\n    }\n  }];\n}\n\nconst msg = update.message || {};\nconst texto = String(msg.text || '').trim();\nconst chatId = String(msg.chat?.id || '');\nconst username = escaparHtml(msg.from?.username || '');\nconst primeiroNome = escaparHtml(msg.from?.first_name || 'Chef');\n\nif (!chatId) {\n  return [];\n}\n\nif (texto.startsWith('/start')) {\n  const partes = texto.split(/\\s+/);\n  const tokenSecreto = partes.length > 1 ? partes[1].trim() : '';\n  // Aceita apenas o telegram_link_token criptográfico (36 hex chars), NUNCA UUID de user_id exposto\n  const tokenHexValido = /^[0-9a-f]{32,64}$/i.test(tokenSecreto);\n  if (tokenHexValido) {\n    return [{\n      json: {\n        tipo_evento: 'vinculo_start',\n        telegram_link_token: tokenSecreto.toLowerCase(),\n        chat_id: chatId,\n        telegram_username: username,\n        primeiro_nome: primeiroNome\n      }\n    }];\n  }\n}\n\nreturn [{\n  json: {\n    tipo_evento: 'ajuda',\n    chat_id: chatId,\n    primeiro_nome: primeiroNome\n  }\n}];"
+      },
+      "id": "33333333-3333-4333-8333-000000000002",
+      "name": "Classificar Evento Telegram",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-540, 140]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "is-vinculo-start",
+              "leftValue": "={{ $('Classificar Evento Telegram').item.json.tipo_evento }}",
+              "rightValue": "vinculo_start",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "33333333-3333-4333-8333-000000000003",
+      "name": "Eh Vinculo /start?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [-280, 140]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "perfis_usuarios",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "telegram_link_token",
+              "condition": "eq",
+              "keyValue": "={{ $('Classificar Evento Telegram').item.json.telegram_link_token }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "telegram_chat_id",
+              "fieldValue": "={{ $('Classificar Evento Telegram').item.json.chat_id }}"
+            },
+            {
+              "fieldId": "telegram_username",
+              "fieldValue": "={{ $('Classificar Evento Telegram').item.json.telegram_username }}"
+            },
+            {
+              "fieldId": "alertas_ativos",
+              "fieldValue": "={{ true }}"
+            }
+          ]
+        }
+      },
+      "id": "33333333-3333-4333-8333-000000000004",
+      "name": "Vincular Telegram no Perfil",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [0, -20],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Classificar Evento Telegram').item.json.chat_id }}",
+        "text": "=🌱 <b>Olá, {{ $('Classificar Evento Telegram').item.json.primeiro_nome }}!</b>\n\nSua conta do <b>App VIDA</b> foi conectada ao Telegram em 1 clique! ✅\n\nTodos os dias às <b>09h00</b>, se houver alimentos próximos do vencimento na sua despensa ou geladeira, envio um resumo limpo por aqui com botões rápidos para consumir, congelar ou ver receitas.",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "33333333-3333-4333-8333-000000000005",
+      "name": "Confirmar Vinculo no Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [280, -20],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "is-acao-estoque",
+              "leftValue": "={{ $('Classificar Evento Telegram').item.json.tipo_evento }}",
+              "rightValue": "acao_estoque",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "33333333-3333-4333-8333-000000000006",
+      "name": "Eh Botao de Estoque?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [0, 260]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "is-congelar-action",
+              "leftValue": "={{ $('Classificar Evento Telegram').item.json.acao }}",
+              "rightValue": "congelar",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "33333333-3333-4333-8333-000000000011",
+      "name": "Eh Congelar (+30d)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [240, 180]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "estoque_itens",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Classificar Evento Telegram').item.json.item_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "local_armazenamento",
+              "fieldValue": "freezer"
+            },
+            {
+              "fieldId": "data_validade",
+              "fieldValue": "={{ $('Classificar Evento Telegram').item.json.nova_validade }}"
+            }
+          ]
+        }
+      },
+      "id": "33333333-3333-4333-8333-000000000012",
+      "name": "Mover Item para Freezer",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [500, 100],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "estoque_itens",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Classificar Evento Telegram').item.json.item_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $('Classificar Evento Telegram').item.json.novo_status }}"
+            }
+          ]
+        }
+      },
+      "id": "33333333-3333-4333-8333-000000000007",
+      "name": "Atualizar Status Item",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [500, 260],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $('Classificar Evento Telegram').item.json.callback_query_id }}",
+        "additionalFields": {}
+      },
+      "id": "33333333-3333-4333-8333-000000000008",
+      "name": "Responder Callback Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [760, 180],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Classificar Evento Telegram').item.json.chat_id }}",
+        "text": "={{ $('Classificar Evento Telegram').item.json.texto_confirmacao }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "33333333-3333-4333-8333-000000000009",
+      "name": "Confirmar Acao no Chat",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1000, 180],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Classificar Evento Telegram').item.json.chat_id }}",
+        "text": "=🌱 <b>Assistente VIDA Anti-Desperdício</b>\n\nEstou ativo e conectado! Para vincular sua conta automaticamente, abra a aba <b>Perfil</b> no App VIDA e toque em <b>Conectar Telegram em 1 Clique</b>.",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "33333333-3333-4333-8333-000000000010",
+      "name": "Responder Menu Ajuda",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [260, 400],
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receptor Telegram VIDA": {
+      "main": [
+        [
+          {
+            "node": "Classificar Evento Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classificar Evento Telegram": {
+      "main": [
+        [
+          {
+            "node": "Eh Vinculo /start?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eh Vinculo /start?": {
+      "main": [
+        [
+          {
+            "node": "Vincular Telegram no Perfil",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Eh Botao de Estoque?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vincular Telegram no Perfil": {
+      "main": [
+        [
+          {
+            "node": "Confirmar Vinculo no Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eh Botao de Estoque?": {
+      "main": [
+        [
+          {
+            "node": "Eh Congelar (+30d)?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder Menu Ajuda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eh Congelar (+30d)?": {
+      "main": [
+        [
+          {
+            "node": "Mover Item para Freezer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Atualizar Status Item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mover Item para Freezer": {
+      "main": [
+        [
+          {
+            "node": "Responder Callback Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar Status Item": {
+      "main": [
+        [
+          {
+            "node": "Responder Callback Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder Callback Telegram": {
+      "main": [
+        [
+          {
+            "node": "Confirmar Acao no Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  }
+}

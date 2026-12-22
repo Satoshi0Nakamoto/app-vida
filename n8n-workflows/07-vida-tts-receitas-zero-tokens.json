@@ -1,0 +1,122 @@
+{
+  "name": "07 - VIDA Narração de Receitas TTS Open-Source (Zero Tokens)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vida-tts",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "vida-tts-webhook",
+      "name": "Webhook POST /webhook/vida-tts",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 260],
+      "webhookId": "vida-tts-receitas"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json || {};\nconst texto = String(body.texto || '')\n  .replace(/[<>]/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .slice(0, 2500);\nconst velocidade = Math.min(1.5, Math.max(0.7, Number(body.velocidade || 1)));\n\nif (!texto) {\n  throw new Error('Texto vazio para sintese de voz.');\n}\n\nreturn [{\n  json: {\n    texto,\n    velocidade,\n    voz_piper: $env.PIPER_VOICE_PT_BR || 'pt_BR-faber-medium'\n  }\n}];"
+      },
+      "id": "vida-tts-sanitize",
+      "name": "Sanitizar Texto PT-BR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 260]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPEN_SOURCE_TTS_URL || 'http://127.0.0.1:8000/v1/audio/speech' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"tts-1\",\n  \"input\": {{ JSON.stringify($json.texto) }},\n  \"voice\": {{ JSON.stringify($json.voz_piper) }},\n  \"speed\": {{ $json.velocidade }},\n  \"response_format\": \"mp3\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 4000
+        }
+      },
+      "id": "vida-tts-piper-request",
+      "name": "Piper / OpenedAI-Speech Local (Zero Tokens)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 260]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst bin = item.binary?.data;\nif (!bin?.data) {\n  return [{ json: { sucesso: false, usar_fallback_nativo: true } }];\n}\nreturn [{\n  json: {\n    sucesso: true,\n    origem: 'n8n_tts_open_source',\n    mime_type: bin.mimeType || 'audio/mpeg',\n    audio_base64: bin.data\n  }\n}];"
+      },
+      "id": "vida-tts-base64",
+      "name": "Empacotar Audio Base64",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 260]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "vida-tts-respond",
+      "name": "Responder App VIDA",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1170, 260]
+    }
+  ],
+  "connections": {
+    "Webhook POST /webhook/vida-tts": {
+      "main": [
+        [
+          {
+            "node": "Sanitizar Texto PT-BR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitizar Texto PT-BR": {
+      "main": [
+        [
+          {
+            "node": "Piper / OpenedAI-Speech Local (Zero Tokens)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Piper / OpenedAI-Speech Local (Zero Tokens)": {
+      "main": [
+        [
+          {
+            "node": "Empacotar Audio Base64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Empacotar Audio Base64": {
+      "main": [
+        [
+          {
+            "node": "Responder App VIDA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

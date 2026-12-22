@@ -1,0 +1,37 @@
+# ============================================================================
+# ESCUDO GIT — APP VIDA (NUNCA ENVIAR SEGREDOS OU CHAVES PARA O GITHUB)
+# ============================================================================
+
+# Variáveis de ambiente locais e segredos (NUNCA sobem para o GitHub!)
+.env
+.env.*
+!.env.example
+
+# Dados locais de teste de Notas Fiscais pessoais (BLOQUEADOS DO GITHUB — LGPD!)
+local-test-data/
+*.local.json
+
+# Chaves privadas, certificados e assinaturas Android (Google Play Store)
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*service-account*.json
+*credentials*.json
+
+# Dependências e artefatos de compilação
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Pastas temporárias de ferramentas e sistema operacional
+.supabase/
+.vercel/
+.netlify/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

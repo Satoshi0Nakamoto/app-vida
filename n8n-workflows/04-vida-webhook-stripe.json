@@ -1,0 +1,319 @@
+{
+  "id": "VidaWf04StripeHook",
+  "name": "VIDA 4 - Webhook Stripe (Assinaturas Plano Pro)",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "stripe-vida",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "44444444-4444-4444-8444-000000000001",
+      "name": "Webhook Stripe VIDA",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [-760, 140],
+      "webhookId": "vida-stripe-webhook-01"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst item = $('Webhook Stripe VIDA').first();\nconst headers = item.json.headers || {};\nconst endpointSecret = String($env.STRIPE_WEBHOOK_SECRET || '');\n\n// 1. Verificação criptográfica obrigatória HMAC-SHA256 da assinatura Stripe-Signature + janela anti-replay (300s)\nif (!endpointSecret) {\n  throw new Error('STRIPE_WEBHOOK_SECRET não configurado no servidor.');\n}\n\nconst sigHeader = String(headers['stripe-signature'] || headers['Stripe-Signature'] || '');\nif (!sigHeader) {\n  throw new Error('Assinatura Stripe ausente — tentativa de pagamento fake bloqueada.');\n}\n\nconst partesSig = sigHeader.split(',').reduce((acc, parte) => {\n  const [k, v] = parte.split('=');\n  if (k && v) acc[k.trim()] = v.trim();\n  return acc;\n}, {});\n\nconst timestamp = Number(partesSig.t || 0);\nconst assinaturaRecebida = String(partesSig.v1 || '');\nconst agoraSegundos = Math.floor(Date.now() / 1000);\n\nif (!timestamp || !assinaturaRecebida || Math.abs(agoraSegundos - timestamp) > 300) {\n  throw new Error('Timestamp Stripe inválido ou expirado (proteção anti-replay).');\n}\n\nconst rawPayload = item.binary?.data\n  ? Buffer.from(item.binary.data.data, 'base64').toString('utf8')\n  : JSON.stringify(item.json.body || {});\nconst esperadoHex = crypto\n  .createHmac('sha256', endpointSecret)\n  .update(`${timestamp}.${rawPayload}`, 'utf8')\n  .digest('hex');\n\nconst bufRecebido = Buffer.from(assinaturaRecebida, 'hex');\nconst bufEsperado = Buffer.from(esperadoHex, 'hex');\nif (bufRecebido.length !== bufEsperado.length || !crypto.timingSafeEqual(bufRecebido, bufEsperado)) {\n  throw new Error('Assinatura HMAC-SHA256 inválida — tentativa de pagamento fake bloqueada.');\n}\n\nconst evento = typeof item.json.body === 'object' && item.json.body ? item.json.body : JSON.parse(rawPayload);\nconst tipo = String(evento.type || '');\nconst obj = evento.data?.object || {};\n\nconst eventosSuportados = [\n  'checkout.session.completed',\n  'invoice.paid',\n  'customer.subscription.created',\n  'customer.subscription.updated',\n  'customer.subscription.deleted',\n  'invoice.payment_failed'\n];\n\nif (!eventosSuportados.includes(tipo)) {\n  return [{ json: { processar: false, evento: tipo } }];\n}\n\nconst userId = obj.client_reference_id || obj.metadata?.user_id || obj.subscription_details?.metadata?.user_id || '';\nconst email = obj.customer_details?.email || obj.customer_email || obj.metadata?.email || '';\nconst stripeCustomerId = typeof obj.customer === 'string' ? obj.customer : (obj.customer?.id || '');\nconst stripeSubscriptionId = typeof obj.subscription === 'string'\n  ? obj.subscription\n  : (obj.object === 'subscription' ? obj.id : '');\n\nconst moeda = String(obj.currency || 'brl').toLowerCase();\nconst valorCentavos = Number(obj.amount_total ?? obj.amount_paid ?? obj.plan?.amount ?? 0);\nconst intervalo = obj.plan?.interval || obj.items?.data?.[0]?.price?.recurring?.interval || '';\nconst cicloPlano = (intervalo === 'year' || valorCentavos >= 11990) ? 'anual' : 'mensal';\n\n// 2. Validação anti-manipulação de preço: exige BRL e valor mínimo oficial da tabela VIDA Pro\nconst isTrialSemCobranca = obj.status === 'trialing' || (tipo === 'checkout.session.completed' && valorCentavos === 0);\nconst precoMinimoEsperado = cicloPlano === 'anual' ? 11990 : 1490;\nconst eventoDeCobranca = tipo === 'checkout.session.completed' || tipo === 'invoice.paid';\n\nif (eventoDeCobranca && !isTrialSemCobranca && (moeda !== 'brl' || valorCentavos < precoMinimoEsperado)) {\n  throw new Error(`Valor pago (${valorCentavos} ${moeda}) abaixo da tabela oficial (${precoMinimoEsperado} brl).`);\n}\n\nlet plano = 'pro';\nlet assinaturaStatus = 'ativo';\n\nif (tipo === 'customer.subscription.deleted') {\n  plano = 'free';\n  assinaturaStatus = 'cancelado';\n} else if (tipo === 'invoice.payment_failed') {\n  plano = 'free';\n  assinaturaStatus = 'inadimplente';\n} else if (obj.status === 'canceled' || obj.status === 'unpaid') {\n  plano = 'free';\n  assinaturaStatus = 'cancelado';\n} else if (obj.status === 'trialing') {\n  plano = 'pro';\n  assinaturaStatus = 'trialing';\n}\n\nconst periodEndEpoch = obj.current_period_end || obj.lines?.data?.[0]?.period?.end || null;\nconst dataRenovacao = periodEndEpoch\n  ? new Date(Number(periodEndEpoch) * 1000).toISOString()\n  : new Date(Date.now() + (cicloPlano === 'anual' ? 365 : 30) * 86400000).toISOString();\n\nreturn [{\n  json: {\n    processar: Boolean(userId || email),\n    evento: tipo,\n    user_id: String(userId).trim(),\n    email: String(email).trim().toLowerCase(),\n    plano,\n    assinatura_status: assinaturaStatus,\n    ciclo_plano: cicloPlano,\n    stripe_customer_id: stripeCustomerId,\n    stripe_subscription_id: stripeSubscriptionId,\n    data_renovacao: dataRenovacao\n  }\n}];"
+      },
+      "id": "44444444-4444-4444-8444-000000000002",
+      "name": "Processar Evento Stripe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-520, 140]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "should-process-stripe",
+              "leftValue": "={{ $('Processar Evento Stripe').item.json.processar }}",
+              "rightValue": "={{ true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "44444444-4444-4444-8444-000000000003",
+      "name": "Evento Relevante de Assinatura?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [-280, 140]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "has-direct-user-id",
+              "leftValue": "={{ $('Processar Evento Stripe').item.json.user_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "44444444-4444-4444-8444-000000000004",
+      "name": "Possui User ID Direto?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [-20, 20]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "perfis_usuarios",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Processar Evento Stripe').item.json.user_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "plano",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.plano }}"
+            },
+            {
+              "fieldId": "assinatura_status",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.assinatura_status }}"
+            },
+            {
+              "fieldId": "ciclo_plano",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.ciclo_plano }}"
+            },
+            {
+              "fieldId": "stripe_customer_id",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.stripe_customer_id }}"
+            },
+            {
+              "fieldId": "stripe_subscription_id",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.stripe_subscription_id }}"
+            },
+            {
+              "fieldId": "data_renovacao",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.data_renovacao }}"
+            }
+          ]
+        }
+      },
+      "id": "44444444-4444-4444-8444-000000000005",
+      "name": "Atualizar Assinatura por User ID",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [260, -60],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "perfis_usuarios",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "email",
+              "condition": "eq",
+              "keyValue": "={{ $('Processar Evento Stripe').item.json.email }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "plano",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.plano }}"
+            },
+            {
+              "fieldId": "assinatura_status",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.assinatura_status }}"
+            },
+            {
+              "fieldId": "ciclo_plano",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.ciclo_plano }}"
+            },
+            {
+              "fieldId": "stripe_customer_id",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.stripe_customer_id }}"
+            },
+            {
+              "fieldId": "stripe_subscription_id",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.stripe_subscription_id }}"
+            },
+            {
+              "fieldId": "data_renovacao",
+              "fieldValue": "={{ $('Processar Evento Stripe').item.json.data_renovacao }}"
+            }
+          ]
+        }
+      },
+      "id": "44444444-4444-4444-8444-000000000006",
+      "name": "Atualizar Assinatura por Email",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [260, 100],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  received: true,\n  updated: true,\n  event: $('Processar Evento Stripe').item.json.evento,\n  plano: $('Processar Evento Stripe').item.json.plano,\n  assinatura_status: $('Processar Evento Stripe').item.json.assinatura_status\n} }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "44444444-4444-4444-8444-000000000007",
+      "name": "Responder 200 Stripe OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [540, 20]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  received: true,\n  ignored: true,\n  event: $('Processar Evento Stripe').item.json.evento || 'unknown'\n} }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "44444444-4444-4444-8444-000000000008",
+      "name": "Responder 200 Ignorado",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [20, 280]
+    }
+  ],
+  "connections": {
+    "Webhook Stripe VIDA": {
+      "main": [
+        [
+          {
+            "node": "Processar Evento Stripe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Processar Evento Stripe": {
+      "main": [
+        [
+          {
+            "node": "Evento Relevante de Assinatura?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evento Relevante de Assinatura?": {
+      "main": [
+        [
+          {
+            "node": "Possui User ID Direto?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder 200 Ignorado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Possui User ID Direto?": {
+      "main": [
+        [
+          {
+            "node": "Atualizar Assinatura por User ID",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Atualizar Assinatura por Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar Assinatura por User ID": {
+      "main": [
+        [
+          {
+            "node": "Responder 200 Stripe OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar Assinatura por Email": {
+      "main": [
+        [
+          {
+            "node": "Responder 200 Stripe OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  }
+}

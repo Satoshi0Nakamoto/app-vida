@@ -1,0 +1,36 @@
+{
+  "name": "app-vida",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "App VIDA — Assistente inteligente de cozinha e combate ao desperdício de alimentos",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --port 3000",
+    "tunnel": "npx --yes cloudflared tunnel --protocol http2 --edge-ip-version 4 --url http://localhost:3000",
+    "security:scan": "node scripts/verificar-segredos.mjs",
+    "security:pentest": "node scripts/pentest-simulacao.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@supabase/supabase-js": "2.49.4",
+    "@zxing/library": "0.23.0",
+    "jsqr": "1.4.0",
+    "lucide-react": "0.487.0",
+    "mammoth": "1.13.1",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "tesseract.js": "7.0.0",
+    "unpdf": "3.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.1.4",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "@vitejs/plugin-react": "4.4.1",
+    "tailwindcss": "4.1.4",
+    "typescript": "5.8.3",
+    "vite": "6.3.2"
+  }
+}
